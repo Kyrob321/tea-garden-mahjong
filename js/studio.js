@@ -135,11 +135,11 @@ function tune(body) {
   }
   // Tray rules
   const C = A.S.custom;
-  body.appendChild(h(`<h4>Holding tray</h4><p class="note">Spaces above the board for holding a tile. If every space fills with no match, the game is lost.</p>`));
+  body.appendChild(h(`<h4>Holding tray</h4><p class="note">Tapped tiles go up to these spaces; tapping a tile's match clears both. If every space fills with no match, the game is lost.</p>`));
   const tr = h(`<div class="grid2"></div>`);
   const tog = (label, get, set) => { const b = h(`<button class="${get() ? 'on' : ''}">${get() ? '✓ ' : ''}${label}</button>`); b.onclick = () => { set(!get()); A.saveAll(); A.renderTray(); render(); }; tr.appendChild(b); };
   tog('Tray on', () => C.trayOn !== false, v => C.trayOn = v);
-  tog('Ask before last space', () => C.trayWarn !== false, v => C.trayWarn = v);
+  tog('Ask before last space', () => !!C.trayAsk, v => C.trayAsk = v);
   body.appendChild(tr);
   const sz = h(`<div class="st-row"><span>Tray spaces</span><input type="range" min="2" max="7" step="1" value="${A.traySize()}"><output>${A.traySize()}</output></div>`);
   const si = sz.querySelector('input');
@@ -601,7 +601,7 @@ function fillTray() {
     A.tileEls[i].classList.add('removed');
   }
   A.refresh(); setSize('mini');
-  A.toast(`Tray has ${g.tray.length} of ${n}. Hold one more non-matching tile to see the losing card.`, 3500);
+  A.toast(`Tray has ${g.tray.length} of ${n}. Tap one more non-matching tile to see the losing card.`, 3500);
 }
 
 function checkSolvable() {

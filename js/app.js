@@ -6,7 +6,7 @@ import { load, save, remove, idbGet } from './store.js';
 import { album, postcardSVG } from './album.js';
 import { sfx, setSound, buzz } from './audio.js';
 
-export const VERSION = '1.1';
+export const VERSION = '1.2';
 
 // Everything the studio can tune. "Copy settings for Claude" in the studio exports this,
 // so good values can be baked in here as the new defaults.
@@ -14,31 +14,37 @@ export const DEFAULT_TUNING = {
   tileScale: 1,      // 1 = as big as fits
   maxTile: 92,       // px, largest tile width (tablets)
   ratio: 1.36,       // tile height / width
-  depth: 0.13,       // how far each layer lifts, × tile width
-  thick: 0.12,       // tile thickness, × tile width
+  depth: 0.17,       // how far each layer lifts, × tile width
+  thick: 0.17,       // tile thickness, × tile width
   radius: 0.12,      // corner rounding
-  shadow: 0.35,      // drop shadow strength
+  shadow: 0.42,      // drop shadow strength
   dim: 0.32,         // how dark blocked tiles get
   anim: 1,           // animation speed multiplier (higher = slower)
   sparks: 10,        // sparkles per match
   boardPad: 6,       // px around the board
 };
 
-export const DEFAULT_SETTINGS = { theme: 'jade', tileSet: 'classic', corners: true, dim: true, sound: true, volume: 0.6, haptics: true };
+export const DEFAULT_SETTINGS = { theme: 'jade', tileSet: 'classic', corners: true, dim: false, sound: true, volume: 0.6, haptics: true };
 
 export const DEFAULT_CUSTOM = {
   title: 'Tea Garden', subtitle: 'Mahjong', greeting: 'Welcome back!',
   winMessages: ['Well done!', 'Beautiful!', 'Wonderful!', 'You did it!'],
   albumTitle: 'Memory Lane', albumEvery: 2, albumStart: 0, postcards: true,
-  trayOn: true, traySize: 4, trayWarn: true,
+  trayOn: true, traySize: 4, trayAsk: false,
   themes: [], layouts: [], pictureSets: [],
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
-export const S = {
-  settings: { ...DEFAULT_SETTINGS, ...load('settings', {}) },
+export // v1.2: blocked tiles are no longer shaded by default (the 3D look shows which tiles are free)
+function migrateSettings(st) {
+  if (!(st.v >= 2)) { st.dim = false; st.v = 2; save('settings', st); }
+  return st;
+}
+
+const S = {
+  settings: migrateSettings({ ...DEFAULT_SETTINGS, ...load('settings', {}) }),
   tuning: { ...DEFAULT_TUNING, ...load('tuning', {}) },
   custom: { ...DEFAULT_CUSTOM, ...load('custom', {}) },
   progress: { level: 1, stars: {}, best: {}, wins: 0, daily: { done: {}, streak: 0, last: '' }, ...load('progress', {}) },
@@ -354,7 +360,7 @@ function saveGame() {
 // held tiles match with free board tiles. If every space fills up without a match, the game is lost.
 export const trayOn = () => S.custom.trayOn !== false;
 export const traySize = () => Math.max(2, Math.min(8, S.custom.traySize || 4));
-const trayWarn = () => S.custom.trayWarn !== false;
+const trayWarn = () => !!S.custom.trayAsk;
 const inTray = (i) => S.game.tray.includes(i);
 
 function renderTray() {
@@ -362,25 +368,21 @@ function renderTray() {
   el.classList.toggle('hidden', !trayOn());
   if (!trayOn()) return;
   const n = traySize();
-  const boardSel = g.sel !== null && !inTray(g.sel);
   let html = '';
   for (let k = 0; k < n; k++) {
     const id = g.tray[k];
     const last = k === n - 1;
     if (id !== undefined) html += `<div class="slot full ${last ? 'danger' : ''}" data-k="${k}"><div class="ttile ${g.sel === id ? 'sel' : ''}" data-i="${id}"><div class="face f-${g.faces[id]}"></div></div></div>`;
-    else html += `<div class="slot ${last ? 'danger' : ''} ${boardSel ? 'ready' : ''}" data-k="${k}"><span>${last ? 'Last<br>space' : 'Hold'}</span></div>`;
+    else html += `<div class="slot ${last ? 'danger' : ''}" data-k="${k}"><span>${last ? 'Last<br>space' : ''}</span></div>`;
   }
   el.innerHTML = html;
 }
 
 function onTrayTap(e) {
   const g = S.game; if (!g || g.over) return;
-  const t = e.target.closest('.ttile');
-  if (t) return pick(+t.dataset.i);
   if (!e.target.closest('.slot')) return;
-  if (g.sel !== null && !inTray(g.sel)) return hold(g.sel);
   sfx.nope();
-  toast('Tap a free tile first, then tap here to hold it.');
+  toast('Tap a free tile on the board — it goes up here. Tap its match to clear them both.', 3000);
 }
 
 async function hold(i, confirmed) {
@@ -390,7 +392,13 @@ async function hold(i, confirmed) {
   if (g.tray.length >= n) return;
   // its partner is already waiting in the tray: clear them both
   const partner = g.tray.find(id => matchKey(g.faces[id]) === matchKey(g.faces[i]));
-  if (partner !== undefined) { g.sel = null; flyToTray(i, g.tray.indexOf(partner)); return removePair(i, partner); }
+  if (partner !== undefined) {
+    g.sel = null; g.over = true;  // ignore taps during the short flight
+    flyToTray(i, g.tray.indexOf(partner));
+    tileEls[i].style.visibility = 'hidden';
+    setTimeout(() => { g.over = false; tileEls[i].style.visibility = ''; removePair(i, partner); }, 260 * S.tuning.anim);
+    return;
+  }
   if (g.tray.length === n - 1 && trayWarn() && !confirmed) {
     const ok = await ask('This is the last space in the tray. If it fills up with no match, the game is over. Hold this tile anyway?', 'Hold it', 'Not yet');
     if (ok) hold(i, true);
@@ -405,7 +413,7 @@ async function hold(i, confirmed) {
   sfx.tap(); if (S.settings.haptics) buzz(10);
   refresh(); saveGame();
   if (g.tray.length >= n) return setTimeout(lose, 350 * S.tuning.anim);
-  if (g.tray.length === n - 1) toast('One space left in the tray — match some tiles!', 2600);
+  if (g.tray.length === n - 1) toast('One space left — the next tile must match one up top!', 2600);
   afterMove();
 }
 
@@ -481,6 +489,7 @@ export function layoutBoard() {
     const el = tileEls[i];
     el.style.left = ((t.x - minX) / 2 * W + (maxZ - t.z) * dz) + 'px';
     el.style.top = ((t.y - minY) / 2 * H + (maxZ - t.z) * dz) + 'px';
+    el.style.setProperty('--z', t.z);
     el.style.zIndex = t.z * 2000 + (t.y - minY) * 40 + (t.x - minX);
   });
   // tray spaces match the board's tiles, within reason
@@ -537,6 +546,7 @@ function onTap(i) {
     if (blockedTips++ < 2) toast('That tile is stuck — it needs an open left or right side.');
     return;
   }
+  if (trayOn()) return hold(i);
   pick(i);
 }
 
@@ -580,7 +590,7 @@ function afterMove() {
   if (movesLeft() > 0) return;
   // no pairs showing: with room in the tray, holding a tile is the way forward
   if (trayOn() && g.tray.length < traySize() - 1) {
-    if (stuckTipFor !== g.history.length) { stuckTipFor = g.history.length; setTimeout(() => toast('No pairs showing — hold a tile in the tray to dig deeper, or tap Hint.', 3200), 450 * S.tuning.anim); }
+    if (stuckTipFor !== g.history.length) { stuckTipFor = g.history.length; setTimeout(() => toast('No pairs showing — send a tile up to dig deeper, or tap Hint.', 3200), 450 * S.tuning.anim); }
     return;
   }
   setTimeout(noMoves, 450 * S.tuning.anim);
@@ -654,7 +664,7 @@ export function hint() {
     const t = holdCandidate();
     if (t !== null) {
       g.hints++; refresh(); flash([t]); sfx.hint(); saveGame();
-      toast('Try holding this tile: tap it, then tap an empty tray space.', 3200);
+      toast('Try sending this tile up to the tray to uncover what’s under it.', 3200);
       return;
     }
   }
@@ -770,12 +780,12 @@ function confetti() {
 
 function howToPlay() {
   modal(`<h2>How to play</h2><div class="demo"><i class="f-d3"></i><i class="f-d3"></i></div><ol class="how">
-    <li><b>Tap two matching tiles</b> to clear them.</li>
-    <li>A tile can be picked only if <b>nothing is on top of it</b> and its <b>left or right side is open</b>. Stuck tiles look shaded.</li>
-    <li><b>The tray:</b> tap a free tile, then tap an empty space in the tray above the board to hold it. That uncovers the tiles underneath. Held tiles can be matched with any free tile. If all the tray spaces fill up without a match, the game is over.</li>
+    <li><b>Tap a tile</b> and it moves up to the tray above the board. <b>Tap its match</b> and both disappear.</li>
+    <li>A tile can be picked only if <b>nothing is on top of it</b> and its <b>left or right side is open</b>.</li>
+    <li>The tray has 4 spaces. If they all fill up <b>without a match</b>, the game is over — so look for pairs first.</li>
     <li>Any two <b>flower</b> tiles match each other, and any two <b>season</b> tiles match each other.</li>
     <li>Clear every tile to win. Every puzzle can be solved.</li>
-    <li>Stuck? <b>Hint</b> shows a good pair, <b>Shuffle</b> mixes the tiles, <b>Undo</b> takes back a match. They’re free and unlimited.</li></ol>
+    <li>Stuck? <b>Hint</b> shows a good pair, <b>Shuffle</b> mixes the tiles, <b>Undo</b> takes back your last tap. They’re free and unlimited.</li></ol>
     <div class="btns"><button class="primary" id="mOk">Let’s play</button></div>`, (s) => s.querySelector('#mOk').onclick = closeModal);
 }
 
