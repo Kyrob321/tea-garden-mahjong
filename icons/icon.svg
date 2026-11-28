@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a7a63"/><stop offset="1" stop-color="#0f3b30"/></linearGradient>
+<linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#eadfc2"/></linearGradient></defs>
+<rect width="512" height="512" fill="url(#bg)"/>
+<g transform="rotate(-9 190 270)"><rect x="96" y="130" width="190" height="252" rx="26" fill="#2b7a62" transform="translate(16 18)"/><rect x="96" y="130" width="190" height="252" rx="26" fill="#c9b07a" transform="translate(8 9)"/><rect x="96" y="130" width="190" height="252" rx="26" fill="url(#t)"/>
+<text x="191" y="320" font-family="PingFang SC, Hiragino Sans GB, Heiti SC, sans-serif" font-size="170" font-weight="700" fill="#c62f28" text-anchor="middle">中</text></g>
+<g transform="rotate(8 330 260)"><rect x="236" y="120" width="190" height="252" rx="26" fill="#2b7a62" transform="translate(16 18)"/><rect x="236" y="120" width="190" height="252" rx="26" fill="#c9b07a" transform="translate(8 9)"/><rect x="236" y="120" width="190" height="252" rx="26" fill="url(#t)"/>
+<g transform="translate(331 246)"><circle r="62" fill="#1f5fa8"/><circle r="43" fill="#fff"/><circle r="30" fill="#1d8048"/><circle r="11" fill="#fff"/></g></g>
+</svg>
