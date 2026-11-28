@@ -6,7 +6,7 @@ import { load, save, remove, idbGet } from './store.js';
 import { album, postcardSVG } from './album.js';
 import { sfx, setSound, buzz } from './audio.js';
 
-export const VERSION = '1.0';
+export const VERSION = '1.1';
 
 // Everything the studio can tune. "Copy settings for Claude" in the studio exports this,
 // so good values can be baked in here as the new defaults.
@@ -30,6 +30,7 @@ export const DEFAULT_CUSTOM = {
   title: 'Tea Garden', subtitle: 'Mahjong', greeting: 'Welcome back!',
   winMessages: ['Well done!', 'Beautiful!', 'Wonderful!', 'You did it!'],
   albumTitle: 'Memory Lane', albumEvery: 2, albumStart: 0, postcards: true,
+  trayOn: true, traySize: 4, trayWarn: true,
   themes: [], layouts: [], pictureSets: [],
 };
 
@@ -318,11 +319,12 @@ export function startGame(opts, positions) {
   let seed = opts.seed, d = null;
   for (let k = 0; k < 20 && !d; k++) d = deal(board, seed + k * 101, opts.difficulty);
   if (!d) { toast('That board shape can’t be dealt. Try another.'); return; }
+  closeModal();
   S.game = {
     ...opts, layoutName: layout.name, positions: pos, board,
     faces: d.faces, solution: d.solution,
-    alive: new Uint8Array(board.n).fill(1),
-    history: [], sel: null, time: 0, hints: 0, shuffles: 0, over: false,
+    alive: new Uint8Array(board.n).fill(1), tray: [],
+    history: [], sel: null, time: 0, hints: 0, shuffles: 0, over: false, lost: false,
   };
   buildBoard();
   saveGame();
@@ -333,15 +335,106 @@ function resumeGame() {
   const g = load('game', null);
   if (!g) return startLevel(S.progress.level);
   const board = makeBoard(g.positions);
-  S.game = { ...g, board, alive: Uint8Array.from(g.alive), sel: null, over: false };
+  // older saves stored matches as [a, b]
+  const history = (g.history || []).map(h => Array.isArray(h) ? { k: 'match', a: h[0], b: h[1], ta: -1, tb: -1 } : h);
+  S.game = { ...g, board, history, tray: g.tray || [], alive: Uint8Array.from(g.alive), sel: null, over: false, lost: false };
   buildBoard();
   go('game');
+  if (trayOn() && S.game.tray.length >= traySize()) setTimeout(lose, 300);
 }
 
 function saveGame() {
   const g = S.game; if (!g || g.over) return;
   const { board, sel, ...rest } = g;
   save('game', { ...rest, alive: Array.from(g.alive) });
+}
+
+// ---------- Holding tray ----------
+// A row of spaces above the board. Put a free tile there to get at the tiles under it;
+// held tiles match with free board tiles. If every space fills up without a match, the game is lost.
+export const trayOn = () => S.custom.trayOn !== false;
+export const traySize = () => Math.max(2, Math.min(8, S.custom.traySize || 4));
+const trayWarn = () => S.custom.trayWarn !== false;
+const inTray = (i) => S.game.tray.includes(i);
+
+function renderTray() {
+  const g = S.game, el = $('#tray');
+  el.classList.toggle('hidden', !trayOn());
+  if (!trayOn()) return;
+  const n = traySize();
+  const boardSel = g.sel !== null && !inTray(g.sel);
+  let html = '';
+  for (let k = 0; k < n; k++) {
+    const id = g.tray[k];
+    const last = k === n - 1;
+    if (id !== undefined) html += `<div class="slot full ${last ? 'danger' : ''}" data-k="${k}"><div class="ttile ${g.sel === id ? 'sel' : ''}" data-i="${id}"><div class="face f-${g.faces[id]}"></div></div></div>`;
+    else html += `<div class="slot ${last ? 'danger' : ''} ${boardSel ? 'ready' : ''}" data-k="${k}"><span>${last ? 'Last<br>space' : 'Hold'}</span></div>`;
+  }
+  el.innerHTML = html;
+}
+
+function onTrayTap(e) {
+  const g = S.game; if (!g || g.over) return;
+  const t = e.target.closest('.ttile');
+  if (t) return pick(+t.dataset.i);
+  if (!e.target.closest('.slot')) return;
+  if (g.sel !== null && !inTray(g.sel)) return hold(g.sel);
+  sfx.nope();
+  toast('Tap a free tile first, then tap here to hold it.');
+}
+
+async function hold(i, confirmed) {
+  const g = S.game;
+  if (!g || g.over || !g.alive[i] || !isFree(g.board, i, g.alive)) return;
+  const n = traySize();
+  if (g.tray.length >= n) return;
+  // its partner is already waiting in the tray: clear them both
+  const partner = g.tray.find(id => matchKey(g.faces[id]) === matchKey(g.faces[i]));
+  if (partner !== undefined) { g.sel = null; flyToTray(i, g.tray.indexOf(partner)); return removePair(i, partner); }
+  if (g.tray.length === n - 1 && trayWarn() && !confirmed) {
+    const ok = await ask('This is the last space in the tray. If it fills up with no match, the game is over. Hold this tile anyway?', 'Hold it', 'Not yet');
+    if (ok) hold(i, true);
+    return;
+  }
+  g.sel = null;
+  g.alive[i] = 0;
+  g.tray.push(i);
+  g.history.push({ k: 'hold', id: i });
+  flyToTray(i, g.tray.length - 1);
+  tileEls[i].classList.add('removed');
+  sfx.tap(); if (S.settings.haptics) buzz(10);
+  refresh(); saveGame();
+  if (g.tray.length >= n) return setTimeout(lose, 350 * S.tuning.anim);
+  if (g.tray.length === n - 1) toast('One space left in the tray — match some tiles!', 2600);
+  afterMove();
+}
+
+// A copy of the tile glides from the board into its tray space.
+function flyToTray(i, k) {
+  const from = tileEls[i].getBoundingClientRect();
+  const slot = $(`#tray .slot[data-k="${k}"]`);
+  if (!slot || !from.width) return;
+  const to = slot.getBoundingClientRect();
+  const f = document.createElement('div');
+  f.className = 'flyer';
+  f.innerHTML = `<div class="face f-${S.game.faces[i]}"></div>`;
+  Object.assign(f.style, { left: from.left + 'px', top: from.top + 'px', width: from.width + 'px', height: from.height + 'px' });
+  $('#fx').appendChild(f);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    Object.assign(f.style, { left: to.left + 'px', top: to.top + 'px', width: to.width + 'px', height: to.height + 'px' });
+  }));
+  setTimeout(() => f.remove(), 320 * S.tuning.anim);
+}
+
+function lose() {
+  const g = S.game; if (!g || g.over) return;
+  g.over = true; g.lost = true;
+  sfx.nope(); if (S.settings.haptics) buzz(40);
+  modal(`<h2>The tray is full</h2><p>All ${traySize()} spaces filled up without a match, so this game is over.</p><div class="btns"><button class="primary" id="mUndo">↶ Undo and keep playing</button><button id="mRetry">Try this board again</button><button id="mHome">Home</button></div>`, (s) => {
+    s.querySelector('#mUndo').onclick = () => { closeModal(); g.over = false; g.lost = false; undo(); };
+    s.querySelector('#mRetry').onclick = () => { closeModal(); startGame({ ...g, over: false, lost: false }, g.positions); };
+    s.querySelector('#mHome').onclick = () => { closeModal(); remove('game'); go('home'); };
+  });
 }
 
 let tileEls = [];
@@ -357,6 +450,7 @@ function buildBoard() {
     b.appendChild(el);
     return el;
   });
+  renderTray();
   layoutBoard();
   refresh();
 }
@@ -389,6 +483,10 @@ export function layoutBoard() {
     el.style.top = ((t.y - minY) / 2 * H + (maxZ - t.z) * dz) + 'px';
     el.style.zIndex = t.z * 2000 + (t.y - minY) * 40 + (t.x - minX);
   });
+  // tray spaces match the board's tiles, within reason
+  const tray = $('#tray');
+  tray.style.setProperty('--sw', Math.max(38, Math.min(64, W)) + 'px');
+  tray.style.setProperty('--ratio', T.ratio);
 }
 
 function refresh() {
@@ -402,20 +500,32 @@ function refresh() {
     el.classList.toggle('debug-free', S.debugFree && free);
     el.classList.toggle('debug-blocked', S.debugFree && !free);
   }
+  renderTray();
   updateInfo();
   $('#btnUndo').disabled = !g.history.length;
 }
 
-function movesLeft() { return availableMoves(S.game.board, S.game.alive, S.game.faces).length; }
+// Every pair that could be cleared right now: free board tiles and tiles in the tray.
+function allMoves() {
+  const g = S.game;
+  const pickable = freeIds().concat(g.tray);
+  const byKey = new Map();
+  for (const i of pickable) { const k = matchKey(g.faces[i]); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(i); }
+  const out = [];
+  for (const l of byKey.values()) for (let a = 0; a < l.length; a++) for (let b = a + 1; b < l.length; b++) out.push([l[a], l[b]]);
+  return out;
+}
+function freeIds() { const g = S.game, out = []; for (let i = 0; i < g.board.n; i++) if (g.alive[i] && isFree(g.board, i, g.alive)) out.push(i); return out; }
+function movesLeft() { return allMoves().length; }
+const tilesLeft = () => S.game.alive.reduce((a, b) => a + b, 0) + S.game.tray.length;
 
 function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; }
 
 function updateInfo() {
   const g = S.game; if (!g) return;
-  const left = g.alive.reduce((a, b) => a + b, 0);
   $('#gameName').textContent = g.title;
   const m = movesLeft();
-  $('#gameInfo').textContent = `${fmtTime(g.time)} · ${left} tiles · ${m} ${m === 1 ? 'match' : 'matches'}`;
+  $('#gameInfo').textContent = `${fmtTime(g.time)} · ${tilesLeft()} tiles · ${m} ${m === 1 ? 'match' : 'matches'}`;
 }
 
 let blockedTips = 0;
@@ -427,6 +537,12 @@ function onTap(i) {
     if (blockedTips++ < 2) toast('That tile is stuck — it needs an open left or right side.');
     return;
   }
+  pick(i);
+}
+
+// Choose a tile (on the board or in the tray); a second matching tile clears the pair.
+function pick(i) {
+  const g = S.game;
   if (S.settings.haptics) buzz(8);
   if (g.sel === null) { g.sel = i; sfx.tap(); }
   else if (g.sel === i) { g.sel = null; sfx.tap(); }
@@ -437,26 +553,37 @@ function onTap(i) {
 
 export function removePair(a, b, quiet) {
   const g = S.game;
-  g.alive[a] = 0; g.alive[b] = 0;
-  g.history.push([a, b]);
+  const ta = g.tray.indexOf(a), tb = g.tray.indexOf(b);
+  g.history.push({ k: 'match', a, b, ta, tb });
   for (const i of [a, b]) {
+    if (g.tray.includes(i)) { g.tray.splice(g.tray.indexOf(i), 1); continue; }
+    g.alive[i] = 0;
     const el = tileEls[i];
     el.classList.remove('sel', 'hint');
     el.classList.add('gone');
     if (!quiet) sparks(el);
     setTimeout(() => { if (!g.alive[i]) el.classList.add('removed'); }, 300 * S.tuning.anim);
   }
-  if (!quiet) { sfx.match(); if (S.settings.haptics) buzz(18); }
+  if (!quiet) {
+    for (const k of [ta, tb]) { const sl = $(`#tray .slot[data-k="${k}"]`); if (k >= 0 && sl) sparks(sl); }
+    sfx.match(); if (S.settings.haptics) buzz(18);
+  }
   refresh();
   saveGame();
   afterMove();
 }
 
+let stuckTipFor = -1;
 function afterMove() {
   const g = S.game;
-  const left = g.alive.reduce((x, y) => x + y, 0);
-  if (left === 0) return setTimeout(win, 350 * S.tuning.anim);
-  if (movesLeft() === 0) setTimeout(noMoves, 450 * S.tuning.anim);
+  if (tilesLeft() === 0) return setTimeout(win, 350 * S.tuning.anim);
+  if (movesLeft() > 0) return;
+  // no pairs showing: with room in the tray, holding a tile is the way forward
+  if (trayOn() && g.tray.length < traySize() - 1) {
+    if (stuckTipFor !== g.history.length) { stuckTipFor = g.history.length; setTimeout(() => toast('No pairs showing — hold a tile in the tray to dig deeper, or tap Hint.', 3200), 450 * S.tuning.anim); }
+    return;
+  }
+  setTimeout(noMoves, 450 * S.tuning.anim);
 }
 
 function sparks(el) {
@@ -476,29 +603,81 @@ function sparks(el) {
 
 function undo() {
   const g = S.game; if (!g || !g.history.length || g.over) return;
-  const [a, b] = g.history.pop();
-  for (const i of [a, b]) { g.alive[i] = 1; tileEls[i].classList.remove('removed', 'gone'); }
+  const h = g.history.pop();
+  const back = (i) => { g.alive[i] = 1; tileEls[i].classList.remove('removed', 'gone'); };
+  if (h.k === 'hold') { g.tray.splice(g.tray.indexOf(h.id), 1); back(h.id); }
+  else {
+    // put tray tiles back in their old spaces (lower space first), board tiles back on the board
+    [[h.a, h.ta], [h.b, h.tb]].sort((x, y) => x[1] - y[1]).forEach(([i, k]) => { if (k >= 0) g.tray.splice(k, 0, i); else back(i); });
+  }
   g.sel = null; sfx.tap();
   refresh(); saveGame();
 }
 
+// Which free tile is worth holding: one whose removal uncovers a tile that can then be matched.
+function holdCandidate() {
+  const g = S.game;
+  const free = freeIds();
+  const keysNow = new Set(free.concat(g.tray).map(i => matchKey(g.faces[i])));
+  let fallback = null;
+  for (const t of free) {
+    g.alive[t] = 0;
+    const opened = freeIds().filter(u => !free.includes(u));
+    g.alive[t] = 1;
+    if (opened.some(u => keysNow.has(matchKey(g.faces[u])))) return t;
+    if (opened.length && fallback === null) fallback = t;
+  }
+  return fallback ?? free[0] ?? null;
+}
+
+function flash(ids) {
+  tileEls.forEach(el => el.classList.remove('hint'));
+  $$('#tray .ttile').forEach(el => el.classList.remove('hint'));
+  const els = ids.map(i => inTray(i) ? $(`#tray .ttile[data-i="${i}"]`) : tileEls[i]).filter(Boolean);
+  for (const el of els) { void el.offsetWidth; el.classList.add('hint'); }
+  setTimeout(() => els.forEach(el => el.classList.remove('hint')), 2600 * S.tuning.anim);
+}
+
 export function hint() {
   const g = S.game; if (!g || g.over) return;
-  const moves = availableMoves(g.board, g.alive, g.faces);
-  if (!moves.length) return noMoves();
-  const path = solve(g.board, g.alive, g.faces, 4000);
-  const m = (path && path[0]) || moves[0];
-  g.hints++;
+  const moves = allMoves();
   g.sel = null;
-  tileEls.forEach(el => el.classList.remove('hint'));
-  for (const i of m) { void tileEls[i].offsetWidth; tileEls[i].classList.add('hint'); }
-  setTimeout(() => m.forEach(i => tileEls[i].classList.remove('hint')), 2600 * S.tuning.anim);
-  sfx.hint(); refresh(); saveGame();
+  if (moves.length) {
+    let m = moves.find(([a, b]) => inTray(a) || inTray(b));          // free a tray space first
+    if (!m && !g.tray.length) { const path = solve(g.board, g.alive, g.faces, 4000); m = path && path[0]; }
+    m = m || moves[0];
+    g.hints++;
+    refresh(); flash(m); sfx.hint(); saveGame();
+    return;
+  }
+  if (trayOn() && g.tray.length < traySize() - 1) {
+    const t = holdCandidate();
+    if (t !== null) {
+      g.hints++; refresh(); flash([t]); sfx.hint(); saveGame();
+      toast('Try holding this tile: tap it, then tap an empty tray space.', 3200);
+      return;
+    }
+  }
+  noMoves();
 }
 
 export function doShuffle(count = true) {
   const g = S.game; if (!g || g.over) return;
-  const res = shuffleRemaining(g.board, g.alive, g.faces, (Math.random() * 1e9) | 0);
+  let res;
+  if (!g.tray.length) res = shuffleRemaining(g.board, g.alive, g.faces, (Math.random() * 1e9) | 0);
+  else {
+    // tiles are waiting in the tray, so their partners stay unpaired on the board: mix until a pair shows
+    const ids = []; for (let i = 0; i < g.board.n; i++) if (g.alive[i]) ids.push(i);
+    let faces = g.faces;
+    for (let t = 0; t < 60; t++) {
+      const f = ids.map(i => g.faces[i]);
+      for (let k = f.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [f[k], f[j]] = [f[j], f[k]]; }
+      faces = g.faces.slice(); ids.forEach((id, k) => faces[id] = f[k]);
+      const saved = g.faces; g.faces = faces; const ok = allMoves().length > 0; g.faces = saved;
+      if (ok) break;
+    }
+    res = { faces, solvable: true };
+  }
   if (count) g.shuffles++;
   g.sel = null;
   const live = tileEls.filter((el, i) => g.alive[i]);
@@ -516,7 +695,7 @@ export function doShuffle(count = true) {
 
 function noMoves() {
   const g = S.game; if (!g || g.over || movesLeft() > 0) return;
-  modal(`<h2>No more matches</h2><p>No pairs are free right now. Mix up the tiles and keep going — it’s free.</p><div class="btns"><button class="primary" id="mShuf">🔀 Shuffle tiles</button><button id="mUndo">↶ Undo last match</button></div>`, (s) => {
+  modal(`<h2>No more matches</h2><p>No pairs are free right now. Mix up the tiles and keep going — it’s free.</p><div class="btns"><button class="primary" id="mShuf">🔀 Shuffle tiles</button><button id="mUndo">↶ Undo last move</button></div>`, (s) => {
     s.querySelector('#mShuf').onclick = () => { closeModal(); doShuffle(); };
     s.querySelector('#mUndo').onclick = () => { closeModal(); undo(); };
   });
@@ -593,6 +772,7 @@ function howToPlay() {
   modal(`<h2>How to play</h2><div class="demo"><i class="f-d3"></i><i class="f-d3"></i></div><ol class="how">
     <li><b>Tap two matching tiles</b> to clear them.</li>
     <li>A tile can be picked only if <b>nothing is on top of it</b> and its <b>left or right side is open</b>. Stuck tiles look shaded.</li>
+    <li><b>The tray:</b> tap a free tile, then tap an empty space in the tray above the board to hold it. That uncovers the tiles underneath. Held tiles can be matched with any free tile. If all the tray spaces fill up without a match, the game is over.</li>
     <li>Any two <b>flower</b> tiles match each other, and any two <b>season</b> tiles match each other.</li>
     <li>Clear every tile to win. Every puzzle can be solved.</li>
     <li>Stuck? <b>Hint</b> shows a good pair, <b>Shuffle</b> mixes the tiles, <b>Undo</b> takes back a match. They’re free and unlimited.</li></ol>
@@ -636,6 +816,7 @@ function bind() {
   $('#btnHint').onclick = hint;
   $('#btnShuffle').onclick = () => doShuffle();
   $('#board').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) onTap(+t.dataset.i); });
+  $('#tray').addEventListener('click', onTrayTap);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && !S.game?.over) closeModal(); });
   window.addEventListener('resize', () => layoutBoard());
   bindSettings();
@@ -671,7 +852,7 @@ async function openStudio() {
 // What the studio is allowed to reach into.
 export const api = {
   S, saveAll, applyLook, go, toast, modal, closeModal, ask, startGame, startLevel, layoutBoard, refresh: () => S.game && refresh(),
-  removePair, hint, doShuffle, win, buildBoard, showMemory, allThemes, allLayouts, previewCanvas, unlockedCount, albumCards, picStyle, esc,
+  removePair, hint, doShuffle, win, buildBoard, renderTray: () => S.game && refresh(), trayOn, traySize, showMemory, allThemes, allLayouts, previewCanvas, unlockedCount, albumCards, picStyle, esc,
   updateStudioDoor, renderCurrent: () => go(S.screen), load, save,
   DEFAULT_TUNING, DEFAULT_SETTINGS, DEFAULT_CUSTOM, VERSION,
   get tileEls() { return tileEls; },

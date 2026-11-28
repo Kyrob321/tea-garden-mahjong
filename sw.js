@@ -1,5 +1,5 @@
 // Offline support: keep a copy of the game so it opens without internet.
-const CACHE = 'mahjong-202611271958';
+const CACHE = 'mahjong-202611272012';
 const FILES = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/layouts.js', 'js/tiles.js', 'js/themes.js', 'js/store.js', 'js/album.js', 'js/audio.js', 'js/studio.js',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];

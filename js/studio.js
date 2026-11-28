@@ -133,6 +133,18 @@ function tune(body) {
     inp.oninput = () => { T[k] = +inp.value; out.textContent = inp.value; A.applyLook(); A.saveAll(); };
     body.appendChild(row);
   }
+  // Tray rules
+  const C = A.S.custom;
+  body.appendChild(h(`<h4>Holding tray</h4><p class="note">Spaces above the board for holding a tile. If every space fills with no match, the game is lost.</p>`));
+  const tr = h(`<div class="grid2"></div>`);
+  const tog = (label, get, set) => { const b = h(`<button class="${get() ? 'on' : ''}">${get() ? '✓ ' : ''}${label}</button>`); b.onclick = () => { set(!get()); A.saveAll(); A.renderTray(); render(); }; tr.appendChild(b); };
+  tog('Tray on', () => C.trayOn !== false, v => C.trayOn = v);
+  tog('Ask before last space', () => C.trayWarn !== false, v => C.trayWarn = v);
+  body.appendChild(tr);
+  const sz = h(`<div class="st-row"><span>Tray spaces</span><input type="range" min="2" max="7" step="1" value="${A.traySize()}"><output>${A.traySize()}</output></div>`);
+  const si = sz.querySelector('input');
+  si.oninput = () => { C.traySize = +si.value; sz.querySelector('output').textContent = si.value; A.saveAll(); A.renderTray(); A.layoutBoard(); };
+  body.appendChild(sz);
   const row = h(`<div class="grid2" style="margin-top:10px"><button>▶ Open a test board</button><button>Reset sliders</button></div>`);
   row.children[0].onclick = () => { if (!A.S.game || A.S.screen !== 'game') A.startLevel(Math.max(1, A.S.progress.level)); else A.go('game'); };
   row.children[1].onclick = () => { Object.assign(T, A.DEFAULT_TUNING); A.saveAll(); A.applyLook(); render(); };
@@ -510,6 +522,7 @@ function test(body) {
     btn('Play one good move', needGame(() => autoPlay(-1))),
     btn('Auto-solve (watch)', needGame(watchSolve)),
     btn('Force a dead end', needGame(forceDeadEnd)),
+    btn('Fill tray (test losing)', needGame(fillTray)),
     btn('Hint', needGame(A.hint)),
     btn('Shuffle (not counted)', needGame(() => A.doShuffle(false))),
     btn('Can this be solved?', needGame(checkSolvable)),
@@ -540,6 +553,7 @@ function test(body) {
 
 function autoPlay(leave) {
   const g = A.S.game, E = A.engine;
+  if (g.tray.length) { A.toast('Empty the tray first (match or undo the held tiles)'); return; }
   const path = E.solve(g.board, g.alive, g.faces, 50000) || [];
   if (!path.length) { A.toast('Solver could not find a path — try Shuffle'); return; }
   const left = g.alive.reduce((a, b) => a + b, 0);
@@ -550,6 +564,7 @@ function autoPlay(leave) {
 
 function watchSolve() {
   const g = A.S.game, E = A.engine;
+  if (g.tray.length) { A.toast('Empty the tray first (match or undo the held tiles)'); return; }
   const path = E.solve(g.board, g.alive, g.faces, 50000);
   if (!path) { A.toast('No solution from here'); return; }
   setSize('mini');
@@ -568,12 +583,25 @@ function forceDeadEnd() {
     const faces = g.faces.slice(); ids.forEach((id, k) => faces[id] = f[k]);
     if (!E.availableMoves(g.board, g.alive, faces).length) {
       g.faces = faces; A.tileEls.forEach((el, i) => el.firstChild.className = 'face f-' + faces[i]);
-      A.refresh(); setSize('mini'); A.toast('Dead end made — the “No more matches” card should appear');
+      A.refresh(); setSize('mini'); A.toast('Dead end made — Hint should point at a tile to hold');
       setTimeout(() => A.hint(), 600);
       return;
     }
   }
   A.toast('Couldn’t make a dead end with these tiles — use “Almost win” first');
+}
+
+// Hold free tiles that don't match each other until the last space is all that's left.
+function fillTray() {
+  const g = A.S.game, E = A.engine, n = A.traySize();
+  const held = new Set(g.tray.map(i => E.matchKey(g.faces[i])));
+  for (let i = 0; i < g.board.n && g.tray.length < n - 1; i++) {
+    if (!g.alive[i] || !E.isFree(g.board, i, g.alive) || held.has(E.matchKey(g.faces[i]))) continue;
+    held.add(E.matchKey(g.faces[i])); g.alive[i] = 0; g.tray.push(i); g.history.push({ k: 'hold', id: i });
+    A.tileEls[i].classList.add('removed');
+  }
+  A.refresh(); setSize('mini');
+  A.toast(`Tray has ${g.tray.length} of ${n}. Hold one more non-matching tile to see the losing card.`, 3500);
 }
 
 function checkSolvable() {
