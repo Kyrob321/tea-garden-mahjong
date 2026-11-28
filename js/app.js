@@ -7,7 +7,7 @@ import { album, postcardSVG } from './album.js';
 import { PHASES, PER_PHASE, TWISTS, phaseOf, firstLevelOf, levelSpec, genLayout, weekKey, nextMonday } from './phases.js';
 import { sfx, setSound, buzz } from './audio.js';
 
-export const VERSION = '1.4';
+export const VERSION = '1.5';
 
 // Everything the studio can tune. "Copy settings for Claude" in the studio exports this,
 // so good values can be baked in here as the new defaults.
@@ -952,6 +952,21 @@ function howToPlay(page = 0) {
   });
 }
 
+// A QR code for the live game, so another phone can scan it and get the game too.
+export const SITE_URL = 'https://kyrob321.github.io/tea-garden-mahjong/';
+function shareGame() {
+  modal(`<div class="share"><h2>Put the game on another phone</h2>
+    <img class="qr" src="icons/qr.svg" alt="QR code for the game" width="220" height="220">
+    <ol><li>On the other phone, open the <b>Camera</b> and point it at this square.</li>
+    <li>Tap the link that pops up.</li>
+    <li>In Safari tap <b>Share</b> → <b>Add to Home Screen</b>.</li></ol>
+    <p class="small">Or type: <b>${SITE_URL.replace('https://', '')}</b></p>
+    <p class="small">Levels and photos stay on each phone, so the new one starts fresh.</p>
+    <div class="btns"><button class="primary" id="shDone">Done</button></div></div>`, (s) => {
+    s.querySelector('#shDone').onclick = closeModal;
+  });
+}
+
 // First-game coaching: a few one-time nudges the first time something happens.
 function coach(key, msg, ms = 3200) {
   const seen = load('coach', {});
@@ -991,6 +1006,8 @@ function bind() {
   $('#btnAlbum').onclick = () => go('album');
   $('#btnSettings').onclick = () => go('settings');
   $('#btnHow').onclick = () => howToPlay(0);
+  $('#btnShare').onclick = shareGame;
+  $('#btnShare2').onclick = shareGame;
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $('#btnMenu').onclick = gameMenu;
   $('#btnPause').onclick = () => go('settings');

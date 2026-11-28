@@ -41,7 +41,7 @@ button.big { display: flex; align-items: center; justify-content: space-between;
 button.big em { font-style: normal; font-size: 15px; opacity: .85; font-weight: 500; }
 button.big.primary { justify-content: center; background: var(--accent); color: #1d1a12; font-size: 22px; box-shadow: 0 4px 0 rgba(0,0,0,.2); }
 button.big:active { transform: translateY(2px); }
-.home-foot { display: flex; gap: 24px; margin-bottom: 6px; }
+.home-foot { display: flex; gap: 18px; margin-bottom: 6px; flex-wrap: wrap; justify-content: center; }
 button.link { background: none; border: 0; font-size: 17px; opacity: .9; padding: 10px; text-decoration: underline; text-underline-offset: 3px; }
 .install-tip { order: -1; width: min(420px, 100%); background: rgba(255,255,255,.95); color: #222; border-radius: 14px; padding: 10px 12px; font-size: 15px; line-height: 1.35; text-align: left; box-shadow: 0 6px 20px rgba(0,0,0,.25); display: flex; gap: 10px; align-items: center; }
 .install-tip > div { flex: 1; }
@@ -261,3 +261,10 @@ label.row input[type=range] { width: 50%; accent-color: var(--accent); }
 .g-nav button { border: 0; border-radius: 14px; min-height: 54px; font-size: 20px; font-weight: 700; background: #eee8da; color: #2a2a2a; }
 .g-nav button.primary { background: var(--accent); color: #1d1a12; }
 .g-skip { margin-top: 10px; background: none; border: 0; color: #888; font-size: 16px; text-decoration: underline; }
+
+/* Share screen (QR code for another phone) */
+.share { text-align: center; }
+.share .qr { display: block; margin: 8px auto 12px; width: 220px; height: 220px; border-radius: 10px; background: #fff; padding: 6px; image-rendering: pixelated; }
+.share ol { text-align: left; font-size: 17px; line-height: 1.45; padding-left: 22px; margin: 0 0 10px; }
+.share .small { font-size: 14px; opacity: .8; margin: 4px 0; }
+.share .small b { word-break: break-all; }
