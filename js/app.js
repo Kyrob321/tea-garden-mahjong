@@ -7,7 +7,7 @@ import { album, postcardSVG } from './album.js';
 import { PHASES, PER_PHASE, TWISTS, phaseOf, firstLevelOf, levelSpec, genLayout, weekKey, nextMonday } from './phases.js';
 import { sfx, setSound, buzz } from './audio.js';
 
-export const VERSION = '1.3';
+export const VERSION = '1.4';
 
 // Everything the studio can tune. "Copy settings for Claude" in the studio exports this,
 // so good values can be baked in here as the new defaults.
@@ -516,7 +516,7 @@ async function hold(i, confirmed) {
     g.sel = null; g.over = true;  // ignore taps during the short flight
     flyToTray(i, g.tray.indexOf(partner));
     tileEls[i].style.visibility = 'hidden';
-    setTimeout(() => { g.over = false; tileEls[i].style.visibility = ''; removePair(i, partner); }, 260 * S.tuning.anim);
+    setTimeout(() => { g.over = false; tileEls[i].style.visibility = ''; removePair(i, partner); coach('match', 'A match! Keep going until every tile is gone.'); }, 260 * S.tuning.anim);
     return;
   }
   if (g.tray.length === n - 1 && trayWarn() && !confirmed) {
@@ -530,6 +530,7 @@ async function hold(i, confirmed) {
   g.history.push({ k: 'hold', id: i });
   flyToTray(i, g.tray.length - 1);
   tileEls[i].classList.add('removed');
+  coach('hold', 'It went up to the tray! Now tap the tile with the same picture.');
   sfx.tap(); if (S.settings.haptics) buzz(10);
   refresh(); saveGame();
   if (g.tray.length >= n) return setTimeout(lose, 350 * S.tuning.anim);
@@ -914,16 +915,49 @@ function confetti() {
   }
 }
 
-function howToPlay() {
-  modal(`<h2>How to play</h2><div class="demo"><i class="f-d3"></i><i class="f-d3"></i></div><ol class="how">
-    <li><b>Tap a tile</b> and it moves up to the tray above the board. <b>Tap its match</b> and both disappear.</li>
-    <li>A tile can be picked only if <b>nothing is on top of it</b> and its <b>left or right side is open</b>.</li>
-    <li>The tray has 4 spaces. If they all fill up <b>without a match</b>, the game is over — so look for pairs first.</li>
-    <li><b>Phases:</b> 21 levels each, a little harder every phase, with a new photo every few levels. A new phase opens each week.</li>
-    <li>Any two <b>flower</b> tiles match each other, and any two <b>season</b> tiles match each other.</li>
-    <li>Clear every tile to win. Every puzzle can be solved.</li>
-    <li>Stuck? <b>Hint</b> shows a good pair, <b>Shuffle</b> mixes the tiles, <b>Undo</b> takes back your last tap. They’re free and unlimited.</li></ol>
-    <div class="btns"><button class="primary" id="mOk">Let’s play</button></div>`, (s) => s.querySelector('#mOk').onclick = closeModal);
+// ---------- How it works: a short picture guide, one idea per page ----------
+const tileI = (f, cls = '') => `<i class="gt ${cls} f-${f}"></i>`;
+function guidePages() {
+  const n = Math.max(2, Math.min(8, S.custom.traySize || 4));
+  const slots = (filled) => `<div class="g-tray">${Array.from({ length: n }, (_, k) => k < filled.length ? tileI(filled[k]) : `<i class="gs ${k === n - 1 ? 'last' : ''}"></i>`).join('')}</div>`;
+  const album = esc(S.custom.albumTitle || 'Memory Lane');
+  return [
+    { pic: `${slots([])}<div class="g-arrow">⬆️</div>${tileI('d3', 'glow')}`, title: 'Tap a tile',
+      text: 'Tap any tile you can reach. It jumps up into the tray at the top of the screen.' },
+    { pic: `${slots(['d3'])}<div class="g-arrow">⬆️</div>${tileI('d3', 'glow')}`, title: 'Tap its twin',
+      text: 'Find a tile with the <b>same picture</b> and tap it. The two tiles disappear!' },
+    { pic: `<div class="g-stack">${tileI('b5')}${tileI('c2', 'top')}${tileI('wE')}</div>`, title: 'Which tiles can I tap?',
+      text: 'A tile can be tapped if <b>nothing is on top of it</b> and its <b>left or right side is open</b>. Tiles sitting higher look raised up.' },
+    { pic: `${slots(['d3', 'b5', 'c2', 'rR'].slice(0, n))}<div class="g-x">${n} different tiles = game over</div>`, title: 'Watch the tray',
+      text: `The tray holds <b>${n} tiles</b>. If it fills up and nothing matches, the game is over. So <b>look for pairs first</b>. Made a mistake? <b>Undo ↶</b> takes back your last tap.` },
+    { pic: `<div class="g-emoji">${PHASES.map(p => p.icon).join(' ')}</div>`, title: 'Phases',
+      text: `The levels come in <b>5 phases</b> of ${PER_PHASE} levels. Each phase has its own colors and is a little harder than the last. <b>A new phase opens each week</b>, on Monday.` },
+    { pic: `<div class="g-emoji">🎁 📷</div>`, title: 'Family photos',
+      text: `Every ${S.custom.photoEvery || 3} levels you unlock a new photo in <b>${album}</b>. The <b>Weekly Special ⭐</b> gives a bonus photo too.` },
+    { pic: `<div class="g-emoji">☀️ ⭐ 🀄</div>`, title: 'Something every day',
+      text: '<b>Daily Puzzle:</b> a new board every day.<br><b>Weekly Special:</b> one big board each week.<br><b>Free Play:</b> play any time you like.<br><br><b>Hint 💡, Shuffle 🔀 and Undo ↶</b> are free — use them as much as you want!' },
+  ];
+}
+
+function howToPlay(page = 0) {
+  const pages = guidePages();
+  const p = pages[page], last = page === pages.length - 1;
+  const dots = pages.map((_, k) => `<span class="${k === page ? 'on' : ''}"></span>`).join('');
+  modal(`<div class="guide"><div class="g-pic">${p.pic}</div><h2>${p.title}</h2><p>${p.text}</p><div class="g-dots">${dots}</div>
+    <div class="g-nav">${page ? '<button id="gBack">‹ Back</button>' : '<span></span>'}<button class="primary" id="gNext">${last ? 'Let’s play!' : 'Next ›'}</button></div>
+    ${last ? '' : '<button class="link g-skip" id="gSkip">Skip</button>'}</div>`, (s) => {
+    s.querySelector('#gNext').onclick = () => last ? closeModal() : howToPlay(page + 1);
+    const b = s.querySelector('#gBack'); if (b) b.onclick = () => howToPlay(page - 1);
+    const k = s.querySelector('#gSkip'); if (k) k.onclick = closeModal;
+  });
+}
+
+// First-game coaching: a few one-time nudges the first time something happens.
+function coach(key, msg, ms = 3200) {
+  const seen = load('coach', {});
+  if (seen[key]) return;
+  seen[key] = true; save('coach', seen);
+  setTimeout(() => toast(msg, ms), 350 * S.tuning.anim);
 }
 
 function gameMenu() {
@@ -956,7 +990,7 @@ function bind() {
   $('#btnFree').onclick = () => go('free');
   $('#btnAlbum').onclick = () => go('album');
   $('#btnSettings').onclick = () => go('settings');
-  $('#btnHow').onclick = howToPlay;
+  $('#btnHow').onclick = () => howToPlay(0);
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $('#btnMenu').onclick = gameMenu;
   $('#btnPause').onclick = () => go('settings');
@@ -1000,7 +1034,7 @@ async function openStudio() {
 // What the studio is allowed to reach into.
 export const api = {
   S, saveAll, applyLook, go, toast, modal, closeModal, ask, startGame, startLevel, layoutBoard, refresh: () => S.game && refresh(),
-  removePair, hint, doShuffle, win, buildBoard, renderTray: () => S.game && refresh(), trayOn, traySize, showMemory, allThemes, allLayouts, previewCanvas, unlockedCount, albumCards, picStyle, esc,
+  removePair, hint, doShuffle, win, buildBoard, renderTray: () => S.game && refresh(), trayOn, traySize, showMemory, howToPlay, allThemes, allLayouts, previewCanvas, unlockedCount, albumCards, picStyle, esc,
   updateStudioDoor, renderCurrent: () => go(S.screen), load, save,
   DEFAULT_TUNING, DEFAULT_SETTINGS, DEFAULT_CUSTOM, VERSION,
   get tileEls() { return tileEls; },
@@ -1014,7 +1048,7 @@ async function boot() {
   bind();
   updateStudioDoor();
   go('home');
-  if (!load('seenHowTo', false)) { save('seenHowTo', true); setTimeout(howToPlay, 400); }
+  if (load('guideSeen', 0) < 3) { save('guideSeen', 3); setTimeout(() => howToPlay(0), 400); }
   if ('serviceWorker' in navigator && window.self === window.top && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => { });
   }
