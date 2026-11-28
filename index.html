@@ -32,7 +32,9 @@
       <button class="big primary" id="btnContinue">Continue</button>
       <button class="big primary" id="btnPlay">Play Level 1</button>
       <button class="big" id="btnDaily"><span>☀️ Daily Puzzle</span><em id="dailyNote"></em></button>
-      <button class="big" id="btnLevels">🗺️ All Levels</button>
+      <button class="big" id="btnWeekly"><span>⭐ Weekly Special</span><em id="weeklyNote"></em></button>
+      <div class="week-strip" id="weekStrip" aria-label="Days played this week"></div>
+      <button class="big" id="btnLevels">🗺️ Phases &amp; Levels</button>
       <button class="big" id="btnFree">🀄 Free Play</button>
       <button class="big" id="btnAlbum"><span>📖 <span id="albumName">Memory Lane</span></span><em id="albumNote"></em></button>
     </div>
@@ -44,8 +46,8 @@
 
   <!-- LEVELS -->
   <section id="levels" class="screen">
-    <header class="bar"><button class="back" data-go="home">‹ Home</button><h2>Levels</h2><span></span></header>
-    <div class="scroll"><div id="levelGrid" class="level-grid"></div></div>
+    <header class="bar"><button class="back" data-go="home">‹ Home</button><h2>Phases</h2><span></span></header>
+    <div class="scroll"><div id="levelGrid"></div></div>
   </section>
 
   <!-- FREE PLAY -->

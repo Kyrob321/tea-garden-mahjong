@@ -51,7 +51,7 @@ export function pairPool(count, r, difficulty = 0) {
   groups.push([[f[0], f[1]], [f[2], f[3]]]);
   groups.push([[s[0], s[1]], [s[2], s[3]]]);
   shuffleArr(groups, r);
-  const frac = [1, 0.7, 0.5][Math.max(0, Math.min(2, difficulty))];
+  const frac = 1 - 0.25 * Math.max(0, Math.min(2, difficulty));   // 0 = most variety, 2 = most repeats; fractions allowed
   const kinds = Math.max(Math.ceil(np / 2), Math.min(np, groups.length, Math.ceil(np * frac)));
   let pool = groups.slice(0, kinds).map(g => g[0]).concat(groups.slice(0, Math.max(0, np - kinds)).map(g => g[1]));
   while (pool.length < np) pool = pool.concat(groups.flat()); // boards bigger than 144

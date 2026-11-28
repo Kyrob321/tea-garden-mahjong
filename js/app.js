@@ -4,9 +4,10 @@ import { installFaces, PICTURE_SETS } from './tiles.js';
 import { THEMES, applyTheme } from './themes.js';
 import { load, save, remove, idbGet } from './store.js';
 import { album, postcardSVG } from './album.js';
+import { PHASES, PER_PHASE, TWISTS, phaseOf, firstLevelOf, levelSpec, genLayout, weekKey, nextMonday } from './phases.js';
 import { sfx, setSound, buzz } from './audio.js';
 
-export const VERSION = '1.2';
+export const VERSION = '1.3';
 
 // Everything the studio can tune. "Copy settings for Claude" in the studio exports this,
 // so good values can be baked in here as the new defaults.
@@ -31,23 +32,38 @@ export const DEFAULT_CUSTOM = {
   winMessages: ['Well done!', 'Beautiful!', 'Wonderful!', 'You did it!'],
   albumTitle: 'Memory Lane', albumEvery: 2, albumStart: 0, postcards: true,
   trayOn: true, traySize: 4, trayAsk: false,
+  photoEvery: 3, weeklyLimit: true, phaseThemes: true,
   themes: [], layouts: [], pictureSets: [],
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
-export // v1.2: blocked tiles are no longer shaded by default (the 3D look shows which tiles are free)
+// v1.2: blocked tiles are no longer shaded by default (the 3D look shows which tiles are free)
+// v1.3: the level ladder became 5 weekly phases. Photos she already unlocked stay unlocked.
+function migrateProgress(P) {
+  if (!(P.v >= 3)) {
+    const custom = { ...DEFAULT_CUSTOM, ...load('custom', {}) };
+    P.photoBonus = Math.floor((P.wins || 0) / Math.max(1, custom.albumEvery || 2));
+    P.oldLevel = P.level; P.lvl = 1; P.stars = {}; P.best = {};
+    P.phaseStarted = {}; P.weekly = {}; P.played = {}; P.v = 3;
+    const g = load('game', null); if (g && g.mode === 'level') remove('game');
+    save('progress', P);
+  }
+  P.phaseStarted ||= {}; P.weekly ||= {}; P.played ||= {};
+  return P;
+}
+
 function migrateSettings(st) {
   if (!(st.v >= 2)) { st.dim = false; st.v = 2; save('settings', st); }
   return st;
 }
 
-const S = {
+export const S = {
   settings: migrateSettings({ ...DEFAULT_SETTINGS, ...load('settings', {}) }),
   tuning: { ...DEFAULT_TUNING, ...load('tuning', {}) },
   custom: { ...DEFAULT_CUSTOM, ...load('custom', {}) },
-  progress: { level: 1, stars: {}, best: {}, wins: 0, daily: { done: {}, streak: 0, last: '' }, ...load('progress', {}) },
+  progress: migrateProgress({ level: 1, stars: {}, best: {}, wins: 0, daily: { done: {}, streak: 0, last: '' }, ...load('progress', {}) }),
   game: null,
   screen: 'home',
   prevScreen: 'home',
@@ -65,8 +81,15 @@ export function allThemes() { return THEMES.concat(S.custom.themes || []); }
 export function allLayouts() { return LAYOUTS.concat(S.custom.layouts || []); }
 
 let bgPhotoUrl = null;
+function lookThemeId() {
+  const g = S.game;
+  if (S.custom.phaseThemes !== false && g && g.theme && (S.screen === 'game')) return g.theme;
+  return S.settings.theme;
+}
+let appliedTheme = null;
 export async function applyLook() {
-  const t = allThemes().find(x => x.id === S.settings.theme) || THEMES[0];
+  appliedTheme = lookThemeId();
+  const t = allThemes().find(x => x.id === appliedTheme) || THEMES[0];
   bgPhotoUrl = t.bgPhoto ? await idbGet('bg:' + t.id) : null;
   applyTheme(t, bgPhotoUrl);
   const custom = (S.custom.pictureSets || []).find(p => p.id === S.settings.tileSet);
@@ -93,6 +116,7 @@ export function go(name) {
   if (name === 'album') renderAlbum();
   if (name === 'settings') renderSettings();
   if (name === 'game') requestAnimationFrame(layoutBoard);
+  if (lookThemeId() !== appliedTheme) applyLook();
 }
 
 function toast(msg, ms = 2200) {
@@ -126,8 +150,15 @@ function renderHome() {
   const saved = load('game', null);
   $('#btnContinue').classList.toggle('hidden', !saved);
   if (saved) $('#btnContinue').textContent = 'Continue ' + saved.title;
-  $('#btnPlay').textContent = 'Play Level ' + S.progress.level;
-  $('#btnPlay').classList.toggle('primary', !saved);
+  const cur = phaseOf(S.progress.lvl), ph = PHASES[cur.phase], open = phaseOpen(cur.P);
+  $('#btnPlay').innerHTML = open.ok
+    ? `<span>${ph.icon} Level ${cur.k} <small>of ${PER_PHASE}</small></span><em>Phase ${cur.phase + 1} · ${esc(ph.name)}</em>`
+    : `<span>${ph.icon} ${esc(ph.name)}</span><em>Opens ${open.when}</em>`;
+  $('#btnPlay').classList.toggle('primary', !saved && open.ok);
+  $('#btnPlay').classList.toggle('waiting', !open.ok);
+  const wk = S.progress.weekly[weekKey()];
+  $('#weeklyNote').textContent = wk ? '✓ Done this week' : 'New this week 🎁';
+  renderWeekStrip();
   const done = S.progress.daily.done[today()];
   $('#dailyNote').textContent = done ? '✓ Done today' : (S.progress.daily.streak > 1 ? `${S.progress.daily.streak} days in a row` : 'New today');
   const unlocked = unlockedCount();
@@ -149,20 +180,69 @@ function showInstallTip() {
   $('#tipOk').onclick = () => { save('tipDismissed', true); tip.classList.add('hidden'); };
 }
 
-// ---------- Levels ----------
-function renderLevels() {
-  const grid = $('#levelGrid');
-  const max = Math.max(S.progress.level + 8, 26);
+// ---------- Week strip on the home screen: the days she played this week ----------
+function dayKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function renderWeekStrip() {
+  const el = $('#weekStrip'); if (!el) return;
+  const now = new Date(), mon = new Date(now); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   let html = '';
-  for (let n = 1; n <= max; n++) {
-    const locked = n > S.progress.level;
-    const st = S.progress.stars[n] || 0;
-    const info = levelInfo(n);
-    html += `<button class="lvl ${locked ? 'locked' : ''} ${n === S.progress.level ? 'current' : ''}" data-n="${n}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : n}<small>${'★'.repeat(st)}</small><span class="ln">${locked ? '' : info.layout.name}</span></button>`;
+  for (let k = 0; k < 7; k++) {
+    const d = new Date(mon); d.setDate(mon.getDate() + k);
+    const key = dayKey(d), played = S.progress.played[key], isToday = key === today();
+    html += `<span class="day ${played ? 'on' : ''} ${isToday ? 'today' : ''}"><b>${'MTWTFSS'[k]}</b><i>${played ? '✓' : d.getDate()}</i></span>`;
   }
+  el.innerHTML = html;
+}
+
+// ---------- Phases (weekly) ----------
+// A new phase can be started at most once per calendar week (Monday to Sunday), after the one before is finished.
+function phaseOpen(P) {
+  const lvl = S.progress.lvl;
+  if (lvl < firstLevelOf(P)) return { ok: false, when: `after Phase ${(P - 1) % PHASES.length + 1}`, done: false };
+  if (P === 0 || S.custom.weeklyLimit === false) return { ok: true };
+  const started = S.progress.phaseStarted[P - 1];
+  const startedThis = S.progress.phaseStarted[P];
+  if (startedThis !== undefined || started === undefined || weekKey() > started) return { ok: true };
+  const m = nextMonday();
+  const days = Math.round((m - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  return { ok: false, when: days <= 1 ? 'tomorrow' : 'Monday', date: m };
+}
+
+let levelsView = null;   // which phase the Levels screen shows
+function renderLevels() {
+  const cur = phaseOf(S.progress.lvl);
+  const P = levelsView ?? cur.P;
+  const info = phaseOf(firstLevelOf(P)), ph = PHASES[info.phase];
+  const open = phaseOpen(P);
+  // phase tabs: every phase so far, plus the next one (locked)
+  let tabs = '';
+  for (let q = 0; q <= cur.P + 1; q++) {
+    const pi = phaseOf(firstLevelOf(q));
+    tabs += `<button class="ph-tab ${q === P ? 'on' : ''}" data-p="${q}">${PHASES[pi.phase].icon}<small>${q + 1}</small></button>`;
+  }
+  const theme = allThemes().find(t => t.id === ph.theme) || THEMES[0];
+  const done = Math.max(0, Math.min(PER_PHASE, S.progress.lvl - firstLevelOf(P)));
+  let html = `<div class="ph-tabs">${tabs}</div>
+    <div class="ph-head" style="background:linear-gradient(160deg, ${theme.bgTop}, ${theme.bgBottom});color:${theme.text}">
+      <div class="ph-icon">${ph.icon}</div><div><b>Phase ${info.phase + 1}${info.cycle ? ` · round ${info.cycle + 1}` : ''}: ${esc(ph.name)}</b><small>${ph.tag} · ${done} of ${PER_PHASE} done</small></div></div>`;
+  if (!open.ok) html += `<p class="ph-lock">🔒 This phase opens ${open.when}. ${open.date ? 'One new phase each week.' : ''}<br>The Daily Puzzle, Weekly Special and Free Play are always open.</p>`;
+  html += `<div class="level-grid">`;
+  for (let k = 1; k <= PER_PHASE; k++) {
+    const n = firstLevelOf(P) + k - 1;
+    const locked = !open.ok || n > S.progress.lvl;
+    const st = S.progress.stars[n] || 0;
+    const spec = k % 5 === 0 ? levelSpec(n) : null;
+    const mark = spec?.twist ? TWISTS[spec.twist].icon : k === PER_PHASE ? '🏆' : k % (S.custom.photoEvery || 3) === 0 ? '🎁' : '';
+    html += `<button class="lvl ${locked ? 'locked' : ''} ${n === S.progress.lvl ? 'current' : ''}" data-n="${n}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : k}<small>${'★'.repeat(st)}</small><span class="ln">${mark}</span></button>`;
+  }
+  html += `</div><p class="ph-key">🎁 new photo &nbsp; ✨ special rounds: ${Object.values(TWISTS).map(t => t.icon).join(' ')} &nbsp; 🏆 finale</p>`;
+  const grid = $('#levelGrid');
   grid.innerHTML = html;
-  grid.onclick = (e) => { const b = e.target.closest('.lvl'); if (b && !b.disabled) startLevel(+b.dataset.n); };
-  const cur = grid.querySelector('.current'); cur && cur.scrollIntoView({ block: 'center' });
+  grid.onclick = (e) => {
+    const t = e.target.closest('.ph-tab'); if (t) { levelsView = +t.dataset.p; renderLevels(); return; }
+    const b = e.target.closest('.lvl'); if (b && !b.disabled) startLevel(+b.dataset.n);
+  };
+  const c = grid.querySelector('.current'); c && c.scrollIntoView({ block: 'center' });
 }
 
 // ---------- Free play ----------
@@ -171,6 +251,14 @@ function renderFree() {
   $$('#freeDiff button').forEach(b => { b.classList.toggle('on', +b.dataset.d === freeDiff); b.onclick = () => { freeDiff = +b.dataset.d; renderFree(); }; });
   const list = $('#freeList');
   list.innerHTML = '';
+  const surprise = document.createElement('button');
+  surprise.className = 'layout-card surprise';
+  surprise.innerHTML = `<div class="big-emoji">🎲</div><span>Surprise board</span><small>A brand-new shape every time</small>`;
+  surprise.onclick = () => {
+    const seed = (Math.random() * 1e9) | 0, size = [50, 76, 104][freeDiff];
+    startGame({ mode: 'free', layout: genLayout(seed, size, 2 + freeDiff), title: 'Surprise board', seed, difficulty: 2 - freeDiff });
+  };
+  list.appendChild(surprise);
   for (const lay of allLayouts()) {
     const pos = positionsOf(lay);
     const b = document.createElement('button');
@@ -202,7 +290,8 @@ export function previewCanvas(pos, w = 140, h = 110) {
 
 // ---------- Album ----------
 export function unlockedCount() {
-  const n = (S.custom.albumStart || 0) + Math.floor((S.progress.wins || 0) / Math.max(1, S.custom.albumEvery || 2));
+  const P = S.progress;
+  const n = (S.custom.albumStart || 0) + (P.photoBonus || 0) + Math.floor((P.lvl - 1) / Math.max(1, S.custom.photoEvery || 3)) + Object.keys(P.weekly || {}).length;
   return S.custom.postcards === false ? Math.min(n, album.items().length) : n;
 }
 export function albumCards(total) { return album.cards(total, S.custom.postcards !== false); }
@@ -307,19 +396,47 @@ function bindSettings() {
 
 // ---------- Game ----------
 export function startLevel(n) {
-  const info = levelInfo(n);
-  startGame({ mode: 'level', level: n, layoutId: info.layout.id, title: 'Level ' + n, seed: info.seed, difficulty: info.difficulty });
+  n = Math.min(n, S.progress.lvl);
+  const spec = levelSpec(n), open = phaseOpen(spec.P);
+  if (!open.ok) return waitingForPhase(spec, open);
+  if (S.progress.phaseStarted[spec.P] === undefined) { S.progress.phaseStarted[spec.P] = weekKey(); saveAll(); }
+  const ph = PHASES[spec.phase];
+  const go2 = () => startGame({ mode: 'level', v: 3, level: n, layout: spec.layout, layoutId: spec.layout.id, title: `${ph.icon} Level ${spec.k}`, seed: spec.seed, difficulty: spec.difficulty, twist: spec.twist, theme: ph.theme });
+  if (spec.k === 1 && !S.progress.phaseIntro?.[spec.P]) {
+    (S.progress.phaseIntro ||= {})[spec.P] = true; saveAll();
+    return modal(`<div class="ph-big">${ph.icon}</div><h2>Phase ${spec.phase + 1}: ${esc(ph.name)}</h2><p>${ph.tag}. ${PER_PHASE} new boards to finish this week, with a new photo every ${S.custom.photoEvery || 3} levels and a few special rounds along the way.</p><div class="btns"><button class="primary" id="mGo">Let’s go</button></div>`, s => s.querySelector('#mGo').onclick = () => { closeModal(); go2(); });
+  }
+  if (spec.twist) {
+    const t = TWISTS[spec.twist];
+    return modal(`<div class="ph-big">${t.icon}</div><h2>Special round: ${t.name}</h2><p>${t.desc}</p><div class="btns"><button class="primary" id="mGo">Start</button></div>`, s => s.querySelector('#mGo').onclick = () => { closeModal(); go2(); });
+  }
+  go2();
+}
+
+function waitingForPhase(spec, open) {
+  const ph = PHASES[spec.phase];
+  modal(`<div class="ph-big">${ph.icon}</div><h2>${esc(ph.name)} opens ${open.when}</h2><p>You finished this week’s phase — wonderful! A new phase opens each week.</p><p>Until then, the Daily Puzzle, the Weekly Special and Free Play are always open.</p><div class="btns"><button class="primary" id="mDaily">☀️ Daily Puzzle</button><button id="mFree">🀄 Free Play</button><button id="mClose">OK</button></div>`, s => {
+    s.querySelector('#mDaily').onclick = () => { closeModal(); startDaily(); };
+    s.querySelector('#mFree').onclick = () => { closeModal(); go('free'); };
+    s.querySelector('#mClose').onclick = closeModal;
+  });
 }
 
 function startDaily() {
   const d = today();
   const h = hashStr('daily' + d);
-  const id = LADDER[h % LADDER.length];
-  startGame({ mode: 'daily', date: d, layoutId: id, title: 'Daily Puzzle', seed: h, difficulty: 1 });
+  startGame({ mode: 'daily', date: d, layout: genLayout(h, 64 + (h % 3) * 8, 3), title: 'Daily Puzzle', seed: h, difficulty: 1 });
+}
+
+function startWeekly() {
+  const w = weekKey(), h = hashStr('weekly' + w);
+  const lay = genLayout(h, 112, 4); lay.name = 'Weekly Special · ' + lay.name;
+  startGame({ mode: 'weekly', week: w, layout: lay, title: '⭐ Weekly Special', seed: h, difficulty: 1, twist: S.progress.weekly[w] ? null : 'roomy' });
 }
 
 export function startGame(opts, positions) {
-  const layout = findLayout(opts.layoutId, S.custom.layouts);
+  const { layout: given, ...rest } = opts; opts = rest;
+  const layout = given || findLayout(opts.layoutId, S.custom.layouts) || { name: opts.layoutName || opts.title, layers: [] };
   const pos = positions || positionsOf(layout);
   const board = makeBoard(pos);
   let seed = opts.seed, d = null;
@@ -339,7 +456,7 @@ export function startGame(opts, positions) {
 
 function resumeGame() {
   const g = load('game', null);
-  if (!g) return startLevel(S.progress.level);
+  if (!g) return startLevel(S.progress.lvl);
   const board = makeBoard(g.positions);
   // older saves stored matches as [a, b]
   const history = (g.history || []).map(h => Array.isArray(h) ? { k: 'match', a: h[0], b: h[1], ta: -1, tb: -1 } : h);
@@ -359,7 +476,10 @@ function saveGame() {
 // A row of spaces above the board. Put a free tile there to get at the tiles under it;
 // held tiles match with free board tiles. If every space fills up without a match, the game is lost.
 export const trayOn = () => S.custom.trayOn !== false;
-export const traySize = () => Math.max(2, Math.min(8, S.custom.traySize || 4));
+export const traySize = () => {
+  const t = S.game?.twist && TWISTS[S.game.twist];
+  return t?.traySize || Math.max(2, Math.min(8, S.custom.traySize || 4));
+};
 const trayWarn = () => !!S.custom.trayAsk;
 const inTray = (i) => S.game.tray.includes(i);
 
@@ -458,6 +578,8 @@ function buildBoard() {
     b.appendChild(el);
     return el;
   });
+  document.body.classList.toggle('tw-hidden', S.game.twist === 'hidden');
+  $('#btnHint').disabled = S.game.twist === 'nohints';
   renderTray();
   layoutBoard();
   refresh();
@@ -528,13 +650,16 @@ function freeIds() { const g = S.game, out = []; for (let i = 0; i < g.board.n; 
 function movesLeft() { return allMoves().length; }
 const tilesLeft = () => S.game.alive.reduce((a, b) => a + b, 0) + S.game.tray.length;
 
+function clockLimit(g) { return g.twist === 'clock' ? Math.round(g.positions.length * 5 + 60) : 0; }
 function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; }
 
 function updateInfo() {
   const g = S.game; if (!g) return;
   $('#gameName').textContent = g.title;
   const m = movesLeft();
-  $('#gameInfo').textContent = `${fmtTime(g.time)} · ${tilesLeft()} tiles · ${m} ${m === 1 ? 'match' : 'matches'}`;
+  const lim = clockLimit(g);
+  const time = lim ? (g.time <= lim ? `⏱ ${fmtTime(lim - g.time)} left` : '⏱ time’s up — keep going!') : fmtTime(g.time);
+  $('#gameInfo').textContent = `${time} · ${tilesLeft()} tiles · ${m} ${m === 1 ? 'match' : 'matches'}`;
 }
 
 let blockedTips = 0;
@@ -650,6 +775,7 @@ function flash(ids) {
 
 export function hint() {
   const g = S.game; if (!g || g.over) return;
+  if (g.twist === 'nohints') { toast('No hints this round — you’ve got this!'); return; }
   const moves = allMoves();
   g.sel = null;
   if (moves.length) {
@@ -711,7 +837,7 @@ function noMoves() {
   });
 }
 
-function starsFor(g) { const h = g.hints + g.shuffles; return h === 0 ? 3 : h <= 2 ? 2 : 1; }
+function starsFor(g) { const h = g.hints + g.shuffles; const s = h === 0 ? 3 : h <= 2 ? 2 : 1; return clockLimit(g) && g.time > clockLimit(g) ? Math.min(s, 2) : s; }
 
 export function win() {
   const g = S.game; if (!g || g.over) return;
@@ -724,11 +850,19 @@ export function win() {
   const msgs = (S.custom.winMessages || []).filter(Boolean);
   let title = msgs.length ? msgs[Math.floor(Math.random() * msgs.length)] : 'Well done!';
   let note = '';
-  if (g.mode === 'level') {
+  P.played[today()] = true;
+  let phaseDone = false;
+  if (g.mode === 'level' && g.v === 3) {
     P.stars[g.level] = Math.max(P.stars[g.level] || 0, stars);
     const prevBest = P.best[g.level];
     if (!prevBest || g.time < prevBest) { P.best[g.level] = g.time; if (prevBest) note = 'New best time!'; }
-    P.level = Math.max(P.level, g.level + 1);
+    P.lvl = Math.max(P.lvl, g.level + 1);
+    const k = phaseOf(g.level).k;
+    if (k === PER_PHASE) { phaseDone = true; title = `Phase complete! ${PHASES[phaseOf(g.level).phase].icon}`; note = 'You finished every board in this phase. The next one opens next week.'; }
+    else note = note || `${PER_PHASE - k} to go in this phase`;
+  } else if (g.mode === 'weekly') {
+    if (!P.weekly[g.week]) { P.weekly[g.week] = true; note = 'Weekly Special done — a bonus photo is yours!'; }
+    title = 'Weekly Special solved! ' + title;
   } else if (g.mode === 'daily') {
     if (!P.daily.done[g.date]) {
       const y = new Date(); y.setDate(y.getDate() - 1);
@@ -744,13 +878,14 @@ export function win() {
   const after = unlockedCount();
   const newCard = after > before ? albumCards(after + 1)[after - 1] : null;
   const starHtml = [1, 2, 3].map(k => `<span class="${k <= stars ? '' : 'off'}">★</span>`).join('');
-  const nextBtn = g.mode === 'level' ? `<button class="${newCard ? '' : 'primary'}" id="mNext">Next: Level ${g.level + 1}</button>` : `<button class="${newCard ? '' : 'primary'}" id="mAgain">Play another</button>`;
+  const nextOk = g.mode === 'level' && !phaseDone && g.v === 3;
+  const nextBtn = nextOk ? `<button class="${newCard ? '' : 'primary'}" id="mNext">Next: Level ${phaseOf(g.level + 1).k}</button>` : g.mode === 'free' ? `<button class="${newCard ? '' : 'primary'}" id="mAgain">Play another</button>` : '';
   setTimeout(() => {
     modal(`<h2>${title}</h2><div class="stars">${starHtml}</div><p>Time ${fmtTime(g.time)}${note ? '<br>' + note : ''}</p>${newCard ? '<p id="memNote" style="font-weight:700;color:#b07a00">🎁 You unlocked a new memory!</p>' : ''}<div class="btns">${newCard ? '<button class="primary" id="mMem">Open it</button>' : ''}${nextBtn}<button id="mHome">Home</button></div>`, (s) => {
       const mem = s.querySelector('#mMem');
       if (mem) { mem.onclick = () => { sfx.unlock(); showMemoryThen(newCard, g); }; }
       const nx = s.querySelector('#mNext'); if (nx) nx.onclick = () => { closeModal(); startLevel(g.level + 1); };
-      const ag = s.querySelector('#mAgain'); if (ag) ag.onclick = () => { closeModal(); g.mode === 'daily' ? startLevel(S.progress.level) : startGame({ ...g, seed: (Math.random() * 1e9) | 0 }, g.positions); };
+      const ag = s.querySelector('#mAgain'); if (ag) ag.onclick = () => { closeModal(); startGame({ ...g, seed: (Math.random() * 1e9) | 0 }, g.positions); };
       s.querySelector('#mHome').onclick = () => { closeModal(); go('home'); };
     });
   }, 500 * S.tuning.anim);
@@ -759,8 +894,9 @@ export function win() {
 async function showMemoryThen(card, g) {
   await showMemory(card, true);
   const ok = $('#mOk');
-  ok.textContent = g.mode === 'level' ? `Next: Level ${g.level + 1}` : 'Home';
-  ok.onclick = () => { closeModal(); g.mode === 'level' ? startLevel(g.level + 1) : go('home'); };
+  const next = g.mode === 'level' && g.v === 3 && phaseOf(g.level).k !== PER_PHASE;
+  ok.textContent = next ? `Next: Level ${phaseOf(g.level + 1).k}` : 'Home';
+  ok.onclick = () => { closeModal(); next ? startLevel(g.level + 1) : go('home'); };
 }
 
 function confetti() {
@@ -783,6 +919,7 @@ function howToPlay() {
     <li><b>Tap a tile</b> and it moves up to the tray above the board. <b>Tap its match</b> and both disappear.</li>
     <li>A tile can be picked only if <b>nothing is on top of it</b> and its <b>left or right side is open</b>.</li>
     <li>The tray has 4 spaces. If they all fill up <b>without a match</b>, the game is over — so look for pairs first.</li>
+    <li><b>Phases:</b> 21 levels each, a little harder every phase, with a new photo every few levels. A new phase opens each week.</li>
     <li>Any two <b>flower</b> tiles match each other, and any two <b>season</b> tiles match each other.</li>
     <li>Clear every tile to win. Every puzzle can be solved.</li>
     <li>Stuck? <b>Hint</b> shows a good pair, <b>Shuffle</b> mixes the tiles, <b>Undo</b> takes back your last tap. They’re free and unlimited.</li></ol>
@@ -812,9 +949,10 @@ setInterval(() => {
 // ---------- Wiring ----------
 function bind() {
   $('#btnContinue').onclick = resumeGame;
-  $('#btnPlay').onclick = () => startLevel(S.progress.level);
+  $('#btnPlay').onclick = () => { levelsView = null; startLevel(S.progress.lvl); };
   $('#btnDaily').onclick = startDaily;
-  $('#btnLevels').onclick = () => go('levels');
+  $('#btnWeekly').onclick = startWeekly;
+  $('#btnLevels').onclick = () => { levelsView = null; go('levels'); };
   $('#btnFree').onclick = () => go('free');
   $('#btnAlbum').onclick = () => go('album');
   $('#btnSettings').onclick = () => go('settings');
@@ -868,6 +1006,7 @@ export const api = {
   get tileEls() { return tileEls; },
   engine: { makeBoard, deal, isFree, availableMoves, shuffleRemaining, solve, matchKey, rng },
   layouts: { LAYOUTS, positionsOf, levelInfo },
+  phases: { PHASES, PER_PHASE, TWISTS, phaseOf, firstLevelOf, levelSpec, genLayout, weekKey }, phaseOpen, startWeekly, startDaily,
 };
 
 async function boot() {

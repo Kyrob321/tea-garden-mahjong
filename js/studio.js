@@ -146,7 +146,7 @@ function tune(body) {
   si.oninput = () => { C.traySize = +si.value; sz.querySelector('output').textContent = si.value; A.saveAll(); A.renderTray(); A.layoutBoard(); };
   body.appendChild(sz);
   const row = h(`<div class="grid2" style="margin-top:10px"><button>▶ Open a test board</button><button>Reset sliders</button></div>`);
-  row.children[0].onclick = () => { if (!A.S.game || A.S.screen !== 'game') A.startLevel(Math.max(1, A.S.progress.level)); else A.go('game'); };
+  row.children[0].onclick = () => { if (!A.S.game || A.S.screen !== 'game') A.startLevel(A.S.progress.lvl); else A.go('game'); };
   row.children[1].onclick = () => { Object.assign(T, A.DEFAULT_TUNING); A.saveAll(); A.applyLook(); render(); };
   body.appendChild(row);
 }
@@ -210,14 +210,15 @@ async function albumTab(body) {
   body.appendChild(grid);
 
   body.appendChild(h(`<h4>How the album fills in</h4>`));
-  const every = h(`<label class="f">A new memory every … puzzles solved<input type="number" inputmode="numeric" min="1" max="50" value="${C.albumEvery || 2}"></label>`);
-  every.querySelector('input').oninput = (e) => { C.albumEvery = Math.max(1, +e.target.value || 2); A.saveAll(); };
+  const every = h(`<label class="f">A new photo every … phase levels (3 = 7 photos per phase)<input type="number" inputmode="numeric" min="1" max="21" value="${C.photoEvery || 3}"></label>`);
+  every.querySelector('input').oninput = (e) => { C.photoEvery = Math.max(1, +e.target.value || 3); A.saveAll(); };
   const start = h(`<label class="f">Memories already open on day one<input type="number" inputmode="numeric" min="0" max="500" value="${C.albumStart || 0}"></label>`);
   start.querySelector('input').oninput = (e) => { C.albumStart = Math.max(0, +e.target.value || 0); A.saveAll(); };
   const pc = h(`<label class="chk"><input type="checkbox" ${C.postcards !== false ? 'checked' : ''}> After the photos, keep going with built-in postcards</label>`);
   pc.querySelector('input').onchange = (e) => { C.postcards = e.target.checked; A.saveAll(); render(); };
   body.append(every, start, pc);
-  body.appendChild(h(`<p class="note">Mom has solved ${S.progress.wins || 0} puzzles so far.</p>`));
+  const ph = A.phases.phaseOf(S.progress.lvl);
+  body.appendChild(h(`<p class="note">Each Weekly Special she solves also opens one photo. Mom is on Phase ${ph.phase + 1}, level ${ph.k}${ph.cycle ? ` (round ${ph.cycle + 1})` : ''}, and has solved ${Object.keys(S.progress.weekly || {}).length} Weekly Specials.</p>`));
   const see = h(`<button class="big" style="margin-top:6px">👀 Open the album as Mom sees it</button>`);
   see.onclick = () => { A.go('album'); setSize('mini'); };
   body.appendChild(see);
@@ -255,10 +256,11 @@ async function photoEditor(body, id) {
   const it = album.get(id), list = album.items(), k = list.findIndex(x => x.id === id);
   const url = await album.photo(id);
   const unlocked = A.unlockedCount();
-  const every = Math.max(1, A.S.custom.albumEvery || 2);
-  const needWins = (k + 1 - (A.S.custom.albumStart || 0)) * every;
+  const every = Math.max(1, A.S.custom.photoEvery || 3);
+  const already = (A.S.custom.albumStart || 0) + (A.S.progress.photoBonus || 0) + Object.keys(A.S.progress.weekly || {}).length;
+  const needLevel = (k + 1 - already) * every;
   body.appendChild(h(`<button>‹ All photos</button>`)).onclick = () => { editingPhoto = null; render(); };
-  body.appendChild(h(`<h4>Photo ${k + 1} of ${list.length} · ${k < unlocked ? 'Mom can see it now' : `opens after ${needWins} wins (she has ${A.S.progress.wins || 0})`}</h4>`));
+  body.appendChild(h(`<h4>Photo ${k + 1} of ${list.length} · ${k < unlocked ? 'Mom can see it now' : `opens after ${needLevel} phase levels (she has done ${A.S.progress.lvl - 1})`}</h4>`));
 
   const frame = h(`<div class="frame"></div>`);
   const paint = () => { const cur = album.get(id); frame.style.cssText = A.picStyle({ kind: 'photo', ...cur }) + `;background-image:url("${url}")`; };
@@ -530,14 +532,29 @@ function test(body) {
     btn('Show how-to card', () => document.querySelector('#btnHow').click()),
   );
   body.appendChild(wrap);
-  body.appendChild(h(`<h4>Progress on this phone</h4>`));
-  const prog = h(`<div class="grid2"><label class="f">Level reached<input type="number" inputmode="numeric" min="1" value="${S.progress.level}"></label><label class="f">Puzzles solved (album)<input type="number" inputmode="numeric" min="0" value="${S.progress.wins || 0}"></label></div>`);
-  const [lv, wn] = prog.querySelectorAll('input');
-  lv.onchange = () => { S.progress.level = Math.max(1, +lv.value || 1); A.saveAll(); };
-  wn.onchange = () => { S.progress.wins = Math.max(0, +wn.value || 0); A.saveAll(); };
+  // ---- Phases ----
+  const PH = A.phases, C = S.custom;
+  const cur = PH.phaseOf(S.progress.lvl), open = A.phaseOpen(cur.P);
+  body.appendChild(h(`<h4>Phases (one new phase a week)</h4><p class="note">Mom is on <b>Phase ${cur.phase + 1} (${PH.PHASES[cur.phase].name}), level ${cur.k} of ${PH.PER_PHASE}</b>${cur.cycle ? `, round ${cur.cycle + 1}` : ''}. ${open.ok ? 'It’s open.' : `It opens ${open.when}.`}</p>`));
+  const pt = h(`<div class="grid2"></div>`);
+  const tog = (label, get, set) => { const b = h(`<button class="${get() ? 'on' : ''}">${get() ? '✓ ' : ''}${label}</button>`); b.onclick = () => { set(!get()); A.saveAll(); render(); }; pt.appendChild(b); };
+  tog('Weekly limit', () => C.weeklyLimit !== false, v => C.weeklyLimit = v);
+  tog('Phase colors in game', () => C.phaseThemes !== false, v => C.phaseThemes = v);
+  pt.appendChild(btn('Open next phase now', () => {
+    const P = cur.P + (open.ok ? 1 : 0);
+    if (S.progress.lvl < PH.firstLevelOf(P)) S.progress.lvl = PH.firstLevelOf(P);
+    S.progress.phaseStarted[P - 1] = -1; A.saveAll(); A.toast(`Phase ${PH.phaseOf(PH.firstLevelOf(P)).phase + 1} is open`); render();
+  }));
+  pt.appendChild(btn('⭐ Weekly Special', () => { setSize('mini'); A.startWeekly(); }));
+  body.appendChild(pt);
+  const prog = h(`<div class="grid2"><label class="f">Phase (1–5)<input type="number" inputmode="numeric" min="1" max="5" value="${cur.phase + 1}"></label><label class="f">Level in phase (1–21)<input type="number" inputmode="numeric" min="1" max="21" value="${cur.k}"></label></div>`);
+  const [pIn, kIn] = prog.querySelectorAll('input');
+  const lvFrom = () => PH.firstLevelOf(cur.cycle * PH.PHASES.length + Math.max(1, Math.min(5, +pIn.value || 1)) - 1) + Math.max(1, Math.min(21, +kIn.value || 1)) - 1;
+  const lv = { get value() { return lvFrom(); } };
+  pIn.onchange = kIn.onchange = () => { S.progress.lvl = lvFrom(); A.saveAll(); };
   body.appendChild(prog);
   const jump = h(`<div class="grid2"><button>▶ Play that level</button><button>👀 Levels screen</button></div>`);
-  jump.children[0].onclick = () => { A.saveAll(); setSize('mini'); A.startLevel(Math.max(1, +lv.value || 1)); };
+  jump.children[0].onclick = () => { S.progress.lvl = Math.max(S.progress.lvl, lv.value); A.saveAll(); setSize('mini'); A.startLevel(lv.value); };
   jump.children[1].onclick = () => A.go('levels');
   body.appendChild(jump);
   body.appendChild(h(`<h4>Stress test the dealer</h4><p class="note">Deals 200 boards of every shape and proves each one can be solved.</p>`));
@@ -546,8 +563,9 @@ function test(body) {
   body.appendChild(out);
   body.appendChild(h(`<h4>Danger zone</h4>`));
   body.appendChild(btn('Reset ALL progress', async () => {
-    if (!await A.ask('Erase level progress, stars, wins and daily streak on this phone?', 'Erase')) return;
-    S.progress = { level: 1, stars: {}, best: {}, wins: 0, daily: { done: {}, streak: 0, last: '' } }; A.saveAll(); A.toast('Progress reset'); render();
+    if (!await A.ask('Erase phase progress, stars, photos unlocked, wins and daily streak on this phone?', 'Erase')) return;
+    Object.keys(S.progress).forEach(k => delete S.progress[k]);
+    Object.assign(S.progress, { v: 3, lvl: 1, photoBonus: 0, stars: {}, best: {}, wins: 0, daily: { done: {}, streak: 0, last: '' }, phaseStarted: {}, weekly: {}, played: {} }); A.saveAll(); A.toast('Progress reset'); render();
   }, 'warn'));
 }
 

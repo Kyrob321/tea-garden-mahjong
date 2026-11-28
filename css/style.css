@@ -58,7 +58,7 @@ button.link { background: none; border: 0; font-size: 17px; opacity: .9; padding
 .level-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px; }
 .lvl { aspect-ratio: .8; border: 0; border-radius: 12px; background: var(--tileFace); color: #333; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; box-shadow: 3px 4px 0 var(--tileEdge); }
 .lvl small { font-size: 13px; color: #c99a1d; letter-spacing: 1px; min-height: 16px; }
-.lvl .ln { font-size: 10px; font-weight: 600; color: #777; margin-top: 2px; }
+.lvl .ln { font-size: 14px; line-height: 1; font-weight: 600; color: #777; margin-top: 2px; }
 .lvl.locked { background: rgba(255,255,255,.12); color: rgba(255,255,255,.5); box-shadow: none; }
 .lvl.current { outline: 3px solid var(--accent); outline-offset: 2px; }
 
@@ -127,6 +127,32 @@ button.icon { width: 48px; height: 48px; border: 0; border-radius: 14px; backgro
 @keyframes spark { to { transform: translate(var(--sx), var(--sy)) scale(.2); opacity: 0; } }
 .confetti { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+
+/* ---------- Phases, weekly, twists ---------- */
+.home-buttons .big.waiting { opacity: .8; }
+.home-buttons .big small { font-size: .7em; opacity: .8; font-weight: 600; }
+.week-strip { display: flex; justify-content: space-between; gap: 4px; padding: 2px 4px; }
+.week-strip .day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; opacity: .75; }
+.week-strip .day b { font-weight: 700; }
+.week-strip .day i { font-style: normal; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.12); font-weight: 700; font-size: 13px; }
+.week-strip .day.on { opacity: 1; }
+.week-strip .day.on i { background: var(--accent); color: #2a2a2a; }
+.week-strip .day.today i { box-shadow: 0 0 0 2px var(--text); }
+.ph-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; }
+.ph-tab { flex: 0 0 auto; min-width: 52px; height: 52px; border: 0; border-radius: 14px; background: rgba(255,255,255,.14); color: var(--text); font-size: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; cursor: pointer; }
+.ph-tab small { font-size: 11px; font-weight: 700; margin-top: 2px; }
+.ph-tab.on { background: var(--accent); color: #2a2a2a; }
+.ph-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px; margin-bottom: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.ph-head .ph-icon { font-size: 40px; }
+.ph-head b { display: block; font-size: 19px; }
+.ph-head small { font-size: 14px; opacity: .9; }
+.ph-lock { background: rgba(0,0,0,.2); padding: 10px 14px; border-radius: 14px; font-size: 16px; line-height: 1.4; }
+.ph-key { font-size: 13px; opacity: .8; text-align: center; margin: 12px 0 20px; }
+.ph-big { font-size: 56px; text-align: center; line-height: 1.1; }
+.layout-card.surprise .big-emoji { font-size: 54px; height: 110px; display: grid; place-items: center; }
+/* Hidden tiles twist: tiles that can't be picked yet show their back */
+.tw-hidden .tile.blocked .face { opacity: 0; }
+.tw-hidden .tile.blocked { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--tileBack) 88%, #fff 12%) 0 6px, var(--tileBack) 6px 12px); }
 
 /* ---------- Holding tray ---------- */
 .tray { --sw: 52px; --ratio: 1.36; display: flex; justify-content: center; gap: 8px; padding: 6px 8px 8px; margin: 2px auto 0; background: rgba(0,0,0,.18); border-radius: 16px; box-shadow: inset 0 2px 6px rgba(0,0,0,.25); }
@@ -210,3 +236,5 @@ label.row input[type=range] { width: 50%; accent-color: var(--accent); }
 
 .sheet .mnote { font-size: 17px; line-height: 1.5; white-space: pre-wrap; color: #444; margin: 0 0 4px; }
 #studioDoor { position: fixed; right: calc(var(--safeR) + 10px); bottom: calc(var(--safeB) + 90px); z-index: 70; width: 44px; height: 44px; border-radius: 22px; border: 0; background: rgba(20,20,24,.75); color: #fff; font-size: 20px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+#btnPlay { flex-direction: column; justify-content: center; align-items: center; gap: 2px; text-align: center; }
+#btnPlay em { font-size: 15px; }
